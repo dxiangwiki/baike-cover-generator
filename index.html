@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>百科概述图生成器</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@400;500;700;900&display=swap">
+<script src="https://fastly.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; font-family: 'Noto Sans SC', 'Microsoft YaHei', sans-serif; }
+  body { display: flex; background: #eef1f6; overflow: hidden; }
+
+  /* ========== 左侧配置面板 ========== */
+  .panel {
+    width: 320px; min-width: 320px; height: 100%; background: #fff;
+    padding: 24px 22px; overflow-y: auto; box-shadow: 2px 0 12px rgba(30,60,120,.08);
+  }
+  .panel h1 { font-size: 18px; color: #1f3a68; margin-bottom: 4px; }
+  .panel .sub { font-size: 12px; color: #8a97ad; margin-bottom: 22px; line-height: 1.6; }
+  .field { margin-bottom: 18px; }
+  .field label { display: block; font-size: 13px; color: #44566f; margin-bottom: 8px; font-weight: 500; }
+  .field input[type=text] {
+    width: 100%; padding: 10px 12px; border: 1px solid #d8e0ec; border-radius: 8px;
+    font-size: 15px; outline: none; color: #1f3a68; font-family: inherit;
+  }
+  .field input[type=text]:focus { border-color: #3b7bf0; }
+  .color-row { display: flex; gap: 12px; }
+  .color-item { flex: 1; }
+  .color-item input[type=color] {
+    width: 100%; height: 38px; border: 1px solid #d8e0ec; border-radius: 8px;
+    background: #fff; cursor: pointer; padding: 3px;
+  }
+  .switch-list { display: flex; flex-direction: column; gap: 10px; }
+  .switch {
+    display: flex; align-items: center; gap: 10px; font-size: 13px; color: #44566f; cursor: pointer;
+  }
+  .switch input { width: 16px; height: 16px; accent-color: #3b7bf0; }
+  .divider { height: 1px; background: #eef1f6; margin: 20px 0; }
+  .btn-export {
+    width: 100%; padding: 13px; border: none; border-radius: 10px; background: #2f6fe8;
+    color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; font-family: inherit;
+  }
+  .btn-export:disabled { background: #9db9e8; cursor: not-allowed; }
+  .tip { margin-top: 14px; font-size: 12px; color: #8a97ad; line-height: 1.7; }
+  .tip code { background: #f0f4fb; padding: 1px 5px; border-radius: 4px; color: #2f6fe8; }
+
+  /* ========== 预览舞台 ========== */
+  .stage-wrap { flex: 1; min-width: 0; min-height: 0; height: 100%; position: relative; padding: 24px; }
+  #stage {
+    width: 1920px; height: 1080px; position: absolute; left: 50%; top: 50%; overflow: hidden;
+    transform-origin: center center;
+  }
+
+  /* 装饰层通用 */
+  .deco { position: absolute; pointer-events: none; }
+  .deco svg { width: 100%; height: 100%; display: block; }
+
+  /* 标题米字格 */
+  .title-row {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 30px; z-index: 5;
+  }
+  .line { display: flex; gap: 28px; justify-content: center; }
+  .cell { position: relative; display: flex; align-items: center; justify-content: center; }
+  .cell svg.grid { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .cell .char {
+    position: relative; z-index: 2; font-weight: 900; line-height: 1;
+    font-family: 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  }
+</style>
+</head>
+<body>
+
+<!-- ================= 左侧面板 ================= -->
+<aside class="panel">
+  <h1>百科概述图生成器</h1>
+  <p class="sub">改右侧面板即可实时预览；也可直接修改下方 <code>CONFIG</code> 代码。导出为 1920×1080 PNG。</p>
+
+  <div class="field">
+    <label>词条名称（2～12 字，超过 4 字自动分两行）</label>
+    <input type="text" id="titleInput" maxlength="12" placeholder="例如：源态模式">
+  </div>
+
+  <div class="field">
+    <label>颜色配置</label>
+    <div class="color-row">
+      <div class="color-item">
+        <label style="font-weight:400;font-size:12px;">主色（字 / 格线）</label>
+        <input type="color" id="primaryInput">
+      </div>
+    </div>
+    <div class="color-row" style="margin-top:10px;">
+      <div class="color-item">
+        <label style="font-weight:400;font-size:12px;">背景浅色</label>
+        <input type="color" id="bgFromInput">
+      </div>
+      <div class="color-item">
+        <label style="font-weight:400;font-size:12px;">背景浅色 2</label>
+        <input type="color" id="bgToInput">
+      </div>
+    </div>
+  </div>
+
+  <div class="field">
+    <label>装饰元素开关</label>
+    <div class="switch-list" id="switchList">
+      <label class="switch"><input type="checkbox" data-key="wave"> 底部波浪丝带</label>
+      <label class="switch"><input type="checkbox" data-key="earth"> 左下地球</label>
+      <label class="switch"><input type="checkbox" data-key="shield"> 右下对勾盾牌</label>
+      <label class="switch"><input type="checkbox" data-key="cube"> 左上百科立方体</label>
+      <label class="switch"><input type="checkbox" data-key="board"> 右上棋盘勺子</label>
+      <label class="switch"><input type="checkbox" data-key="orbit"> 背景轨道与星点</label>
+    </div>
+  </div>
+
+  <div class="divider"></div>
+  <button class="btn-export" id="exportBtn">导出 PNG（1920×1080）</button>
+  <p class="tip">
+    合规提示：本图为自制词条名称示意配图，请勿添加虚假机构标识、水印或广告文字；上传前确认词条内容真实、配图不侵犯他人版权。
+  </p>
+</aside>
+
+<!-- ================= 预览舞台 ================= -->
+<main class="stage-wrap" id="stageWrap">
+  <div id="stage">
+    <!-- 背景轨道与星点 -->
+    <div class="deco" id="deco-orbit" style="top:0;left:0;width:1920px;height:1080px;">
+      <svg width="1920" height="1080" viewBox="0 0 1920 1080">
+        <g fill="none" stroke="#b9d4f7" stroke-width="1.5" opacity="0.35">
+          <ellipse cx="960" cy="120" rx="150" ry="55" transform="rotate(-18 960 120)"/>
+          <ellipse cx="960" cy="120" rx="150" ry="55" transform="rotate(42 960 120)"/>
+        </g>
+        <g fill="#bcd6f8" opacity="0.5">
+          <circle cx="240" cy="300" r="5"/><circle cx="1680" cy="330" r="4"/>
+          <circle cx="1500" cy="180" r="3.5"/><circle cx="380" cy="180" r="3"/>
+          <circle cx="700" cy="90" r="3"/><circle cx="1250" cy="80" r="4"/>
+        </g>
+      </svg>
+    </div>
+
+    <!-- 左上 百科立方体 -->
+    <div class="deco" id="deco-cube" style="top:54px;left:96px;width:326px;">
+      <svg viewBox="0 0 220 200">
+        <g opacity="0.55">
+          <polygon points="110,15 35,58 110,100 185,58" fill="#ffffff" opacity="0.7"/>
+          <polygon points="35,58 110,100 110,180 35,138" fill="#dcecfd" opacity="0.75"/>
+          <polygon points="185,58 110,100 110,180 185,138" fill="#c6defa" opacity="0.7"/>
+          <polygon points="110,15 35,58 110,100 185,58" fill="none" stroke="#ffffff" stroke-width="2"/>
+        </g>
+        <text x="72" y="118" font-size="30" font-weight="700" fill="#ffffff" opacity="0.85" text-anchor="middle" transform="rotate(-28 72 118)">百</text>
+        <text x="150" y="118" font-size="30" font-weight="700" fill="#ffffff" opacity="0.85" text-anchor="middle" transform="rotate(28 150 118)">科</text>
+      </svg>
+    </div>
+
+    <!-- 右上 棋盘勺子 -->
+    <div class="deco" id="deco-board" style="top:43px;right:115px;width:365px;">
+      <svg viewBox="0 0 240 170">
+        <g opacity="0.5">
+          <rect x="20" y="40" width="200" height="110" rx="16" fill="#ffffff" opacity="0.55"/>
+          <g stroke="#b9d4f7" stroke-width="1.5" opacity="0.7">
+            <line x1="70" y1="40" x2="70" y2="150"/><line x1="120" y1="40" x2="120" y2="150"/>
+            <line x1="170" y1="40" x2="170" y2="150"/><line x1="20" y1="77" x2="220" y2="77"/>
+            <line x1="20" y1="113" x2="220" y2="113"/>
+          </g>
+          <ellipse cx="170" cy="34" rx="28" ry="17" fill="#9cc4f5" opacity="0.6"/>
+          <path d="M190 40 L224 14" stroke="#9cc4f5" stroke-width="9" stroke-linecap="round" opacity="0.6"/>
+        </g>
+      </svg>
+    </div>
+
+    <!-- 左下 地球 -->
+    <div class="deco" id="deco-earth" style="bottom:173px;left:-38px;width:442px;">
+      <svg viewBox="0 0 220 220">
+        <defs>
+          <radialGradient id="earthG" cx="35%" cy="30%" r="80%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9"/>
+            <stop offset="100%" stop-color="#a9cdf6" stop-opacity="0.85"/>
+          </radialGradient>
+        </defs>
+        <circle cx="110" cy="110" r="88" fill="url(#earthG)" opacity="0.85"/>
+        <path d="M58 82 Q82 66 102 82 Q118 96 98 110 Q78 120 60 108 Q48 95 58 82Z" fill="#ffffff" opacity="0.55"/>
+        <path d="M122 132 Q148 122 162 140 Q172 158 148 168 Q126 170 116 155 Q112 141 122 132Z" fill="#ffffff" opacity="0.5"/>
+        <path d="M72 150 Q88 146 93 160 Q86 172 70 168 Q60 159 72 150Z" fill="#ffffff" opacity="0.45"/>
+      </svg>
+    </div>
+
+    <!-- 右下 对勾盾牌 -->
+    <div class="deco" id="deco-shield" style="bottom:108px;right:134px;width:307px;">
+      <svg viewBox="0 0 200 220">
+        <defs>
+          <linearGradient id="shieldG" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#bcd8fb"/>
+            <stop offset="100%" stop-color="#7fb2f0"/>
+          </linearGradient>
+        </defs>
+        <path d="M100 12 L172 44 V112 C172 162 142 196 100 212 C58 196 28 162 28 112 V44 Z"
+              fill="url(#shieldG)" stroke="#ffffff" stroke-width="7" opacity="0.9"/>
+        <path d="M64 112 L90 138 L138 86" fill="none" stroke="#ffffff" stroke-width="15"
+              stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+
+    <!-- 底部波浪丝带 -->
+    <div class="deco" id="deco-wave" style="bottom:0;left:0;width:1920px;height:410px;">
+      <svg width="1920" height="410" viewBox="0 0 1920 410">
+        <defs>
+          <linearGradient id="wave1" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#d6e9fd"/>
+            <stop offset="100%" stop-color="#bcd8f8"/>
+          </linearGradient>
+          <linearGradient id="wave2" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#c2ddfa"/>
+            <stop offset="100%" stop-color="#9cc6f4"/>
+          </linearGradient>
+          <linearGradient id="wave3" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#a9cff7"/>
+            <stop offset="100%" stop-color="#7fb2f0"/>
+          </linearGradient>
+        </defs>
+        <path d="M0,185 C260,95 460,225 760,165 C1060,105 1280,225 1560,155 C1720,115 1840,155 1920,135 L1920,410 L0,410 Z" fill="url(#wave1)" opacity="0.85"/>
+        <path d="M0,255 C300,165 560,305 860,235 C1160,170 1380,295 1660,225 C1800,190 1880,225 1920,210 L1920,410 L0,410 Z" fill="url(#wave2)" opacity="0.8"/>
+        <path d="M0,325 C280,245 600,365 920,305 C1240,250 1500,355 1760,295 C1850,275 1900,295 1920,285 L1920,410 L0,410 Z" fill="url(#wave3)" opacity="0.75"/>
+      </svg>
+    </div>
+
+    <!-- 标题米字格（JS 生成） -->
+    <div class="title-row" id="titleRow"></div>
+  </div>
+</main>
+
+<script>
+/* ============================================================
+ * CONFIG：在这里改默认数据，也可以直接在左侧面板上调整
+ * ============================================================ */
+const CONFIG = {
+  title: '源态模式',          // 词条名称，建议 2～12 字；超过 4 字自动分两行
+  primary: '#2f6fe8',         // 主色：大字 + 格线
+  bgFrom: '#e8f2ff',          // 背景渐变浅色 1
+  bgTo: '#f2efff',            // 背景渐变浅色 2
+  deco: {                     // 装饰元素显隐
+    wave: true,               // 底部波浪丝带
+    earth: true,              // 左下地球
+    shield: true,             // 右下盾牌
+    cube: true,               // 左上立方体
+    board: true,              // 右上棋盘勺子
+    orbit: true               // 背景轨道星点
+  }
+};
+
+const stage = document.getElementById('stage');
+const titleRow = document.getElementById('titleRow');
+const titleInput = document.getElementById('titleInput');
+const primaryInput = document.getElementById('primaryInput');
+const bgFromInput = document.getElementById('bgFromInput');
+const bgToInput = document.getElementById('bgToInput');
+const exportBtn = document.getElementById('exportBtn');
+
+// 同步面板初始值
+titleInput.value = CONFIG.title;
+primaryInput.value = CONFIG.primary;
+bgFromInput.value = CONFIG.bgFrom;
+bgToInput.value = CONFIG.bgTo;
+document.querySelectorAll('#switchList input').forEach(cb => {
+  cb.checked = CONFIG.deco[cb.dataset.key];
+});
+
+/* 转义特殊字符，防止词条名破坏 HTML */
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+/* 折行：≤4 字单行；超过则均分两行 */
+function splitLines(chars) {
+  if (chars.length <= 4) return [chars];
+  const per = Math.ceil(chars.length / 2);
+  const lines = [];
+  for (let i = 0; i < chars.length; i += per) lines.push(chars.slice(i, i + per));
+  return lines;
+}
+
+/* 根据字数生成米字格（支持两行） */
+function buildCells(text) {
+  titleRow.innerHTML = '';
+  const chars = Array.from(text.trim()).slice(0, 12);
+  if (chars.length === 0) return;
+
+  const lines = splitLines(chars);
+  const rows = lines.length;
+  const maxN = Math.max(...lines.map(l => l.length));
+  // 单行格子大一些；两行时整体收小，保证两行都放得下
+  const cell = rows === 1
+    ? Math.min(500, Math.floor((1920 * 0.68) / maxN))
+    : Math.min(360, Math.floor((1920 * 0.60) / maxN));
+  const fontSize = Math.floor(cell * 0.62);
+
+  lines.forEach(lineChars => {
+    const lineEl = document.createElement('div');
+    lineEl.className = 'line';
+    lineChars.forEach(ch => {
+      const cellEl = document.createElement('div');
+      cellEl.className = 'cell';
+      cellEl.style.width = cell + 'px';
+      cellEl.style.height = cell + 'px';
+
+      cellEl.innerHTML = `
+        <svg class="grid" viewBox="0 0 100 100">
+          <rect x="1" y="1" width="98" height="98" fill="none"
+                stroke="${CONFIG.primary}" stroke-width="1.8"/>
+          <line x1="50" y1="1" x2="50" y2="99" stroke="${CONFIG.primary}" stroke-width="0.8" stroke-dasharray="4 3" opacity="0.45"/>
+          <line x1="1" y1="50" x2="99" y2="50" stroke="${CONFIG.primary}" stroke-width="0.8" stroke-dasharray="4 3" opacity="0.45"/>
+          <line x1="1" y1="1" x2="99" y2="99" stroke="${CONFIG.primary}" stroke-width="0.8" stroke-dasharray="4 3" opacity="0.5"/>
+          <line x1="99" y1="1" x2="1" y2="99" stroke="${CONFIG.primary}" stroke-width="0.8" stroke-dasharray="4 3" opacity="0.5"/>
+        </svg>
+        <span class="char" style="color:${CONFIG.primary};font-size:${fontSize}px;">${escapeHtml(ch)}</span>`;
+      lineEl.appendChild(cellEl);
+    });
+    titleRow.appendChild(lineEl);
+  });
+}
+
+/* 整体渲染 */
+function render() {
+  stage.style.background = `linear-gradient(135deg, ${CONFIG.bgFrom} 0%, ${CONFIG.bgTo} 100%)`;
+  buildCells(CONFIG.title);
+  const decoMap = {
+    wave: 'deco-wave', earth: 'deco-earth', shield: 'deco-shield',
+    cube: 'deco-cube', board: 'deco-board', orbit: 'deco-orbit'
+  };
+  Object.keys(decoMap).forEach(key => {
+    document.getElementById(decoMap[key]).style.display = CONFIG.deco[key] ? 'block' : 'none';
+  });
+}
+
+/* 面板事件绑定 */
+titleInput.addEventListener('input', e => { CONFIG.title = e.target.value; render(); fit(); });
+primaryInput.addEventListener('input', e => { CONFIG.primary = e.target.value; render(); });
+bgFromInput.addEventListener('input', e => { CONFIG.bgFrom = e.target.value; render(); });
+bgToInput.addEventListener('input', e => { CONFIG.bgTo = e.target.value; render(); });
+document.querySelectorAll('#switchList input').forEach(cb => {
+  cb.addEventListener('change', e => { CONFIG.deco[e.target.dataset.key] = e.target.checked; render(); });
+});
+
+/* 预览自适应缩放（不影响导出尺寸） */
+function fit() {
+  const wrap = document.getElementById('stageWrap');
+  const s = Math.min(wrap.clientWidth / 1920, wrap.clientHeight / 1080, 1);
+  stage.style.transform = `translate(-50%, -50%) scale(${s})`;
+}
+window.addEventListener('resize', fit);
+
+/* 导出 PNG：1920×1080 */
+exportBtn.addEventListener('click', async () => {
+  exportBtn.disabled = true;
+  exportBtn.textContent = '导出中…';
+  // 导出前复位定位与缩放，按 1920×1080 原始尺寸截图
+  const prev = {
+    position: stage.style.position, left: stage.style.left,
+    top: stage.style.top, transform: stage.style.transform
+  };
+  stage.style.position = 'static';
+  stage.style.left = 'auto';
+  stage.style.top = 'auto';
+  stage.style.transform = 'none';
+  try {
+    await document.fonts.ready;
+    const canvas = await html2canvas(stage, {
+      width: 1920, height: 1080, scale: 1,
+      useCORS: true, backgroundColor: null
+    });
+    const link = document.createElement('a');
+    link.download = `${CONFIG.title.trim() || 'overview'}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  } catch (err) {
+    alert('导出失败：' + err.message);
+  } finally {
+    stage.style.position = prev.position;
+    stage.style.left = prev.left;
+    stage.style.top = prev.top;
+    stage.style.transform = prev.transform;
+    exportBtn.disabled = false;
+    exportBtn.textContent = '导出 PNG（1920×1080）';
+  }
+});
+
+render();
+fit();
+</script>
+</body>
+</html>
